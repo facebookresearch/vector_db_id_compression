@@ -90,6 +90,85 @@ class TestCompressedIDInvertedLists(unittest.TestCase):
         LOGGER.info(f"All tests passed for {CompressedIVF}!")
 
 
+class TestSizeAccounting(unittest.TestCase):
+    """
+    codes_size_in_bytes is (number of non-empty lists) x (total code bytes),
+    and compressed_ids_size_in_bytes is zero for an empty index. The values
+    must not change.
+    """
+
+    code_size = 8
+
+    def make_il(self, sizes, seed=123):
+        rs = np.random.RandomState(seed)
+        nlist = len(sizes)
+        n = int(sum(sizes))
+        # distinct odd ids >= 1001: the FenwickTree constructor takes
+        # ceil(log2(largest id of a list)) bits, so avoid powers of two
+        ids = (1001 + 2 * rs.permutation(n)).astype("int64")
+        codes = rs.randint(0, 256, size=(n, self.code_size)).astype("uint8")
+        il = faiss.ArrayInvertedLists(nlist, self.code_size)
+        o = 0
+        for c, s in enumerate(sizes):
+            if s > 0:
+                il.add_entries(
+                    c,
+                    s,
+                    faiss.swig_ptr(ids[o : o + s]),
+                    faiss.swig_ptr(codes[o : o + s]),
+                )
+            o += s
+        return il, ids, codes
+
+    def check(self, CompressedIVF, sizes, with_single_id):
+        il, ids, codes = self.make_il(sizes)
+        comp = CompressedIVF(il)
+
+        nonempty = sum(1 for s in sizes if s > 0)
+        total_code_bytes = sum(sizes) * self.code_size
+        self.assertEqual(comp.codes_size_in_bytes, nonempty * total_code_bytes)
+        if nonempty == 0:
+            self.assertEqual(comp.compressed_ids_size_in_bytes, 0)
+        else:
+            self.assertGreater(comp.compressed_ids_size_in_bytes, 0)
+
+        o = 0
+        for c, s in enumerate(sizes):
+            self.assertEqual(comp.list_size(c), s)
+            if s > 0:
+                ids_ref, codes_ref = ids[o : o + s], codes[o : o + s]
+                ids_c, codes_c = get_invlist(comp, c)
+                self.assertEqual(
+                    {int(i): bytes(x) for i, x in zip(ids_c, codes_c)},
+                    {int(i): bytes(x) for i, x in zip(ids_ref, codes_ref)},
+                )
+                if with_single_id:
+                    for j in range(s):
+                        self.assertEqual(comp.get_single_id(c, j), ids_c[j])
+            o += s
+
+    def do_test(self, CompressedIVF, with_single_id):
+        rs = np.random.RandomState(0)
+        cases = [
+            [0],  # all-empty index, nlist 1
+            [0, 0],  # all-empty index, nlist 2
+            [5],  # nlist 1
+            [0, 7],  # nlist 2, one empty list
+            [3, 4],  # nlist 2, no empty list
+            list(rs.randint(0, 1001, size=1024)),  # empty and large lists
+            list(rs.randint(0, 5, size=65536)),  # many empty lists
+        ]
+        for sizes in cases:
+            with self.subTest(nlist=len(sizes), nonempty=sum(1 for s in sizes if s)):
+                self.check(CompressedIVF, [int(s) for s in sizes], with_single_id)
+
+    def test_elias_fano(self):
+        self.do_test(custom_invlists.CompressedIDInvertedListsEliasFano, True)
+
+    def test_fenwick_tree(self):
+        self.do_test(custom_invlists.CompressedIDInvertedListsFenwickTree, False)
+
+
 class TestDeferredIVFDecoding(unittest.TestCase):
 
     def test_ivf(self):

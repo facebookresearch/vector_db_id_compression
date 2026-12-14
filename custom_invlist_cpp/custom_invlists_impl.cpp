@@ -195,14 +195,17 @@ CompressedIDInvertedListsFenwickTree::CompressedIDInvertedListsFenwickTree(const
 
     compressed_ids_size_in_bytes = 0;
     codes_size_in_bytes = 0;
+    // the sum over all lists does not depend on list_no: compute it once
+    size_t total_codes_size_in_bytes = 0;
+    for (const auto& codes_this_voronoi_cell : codes_all) {
+        total_codes_size_in_bytes += codes_this_voronoi_cell.size() * sizeof(uint8_t);
+    }
     for (size_t list_no = 0; list_no < il.nlist; list_no++) {
         if (list_size(list_no) == 0) {
             continue; // let's prtend no memory is used here 
         }
         compressed_ids_size_in_bytes += ans_states[list_no].size();
-        for (const auto& codes_this_voronoi_cell : codes_all) {
-            codes_size_in_bytes += codes_this_voronoi_cell.size() * sizeof(uint8_t);
-        }
+        codes_size_in_bytes += total_codes_size_in_bytes;
     }
 
 }
@@ -271,13 +274,16 @@ CompressedIDInvertedListsEliasFano::CompressedIDInvertedListsEliasFano(const fai
 
     compressed_ids_size_in_bytes = 0;
     codes_size_in_bytes = 0;
+    // the sum over all lists does not depend on list_no: compute it once
+    size_t total_codes_size_in_bytes = 0;
+    for (const auto& codes_this_voronoi_cell : codes_all) {
+        total_codes_size_in_bytes += codes_this_voronoi_cell.size() * sizeof(uint8_t);
+    }
     for (size_t list_no = 0; list_no < il.nlist; list_no++) {
         succinct::elias_fano* ef_ptr = ef_bitstreams[list_no];
         if (!ef_ptr) continue; 
         compressed_ids_size_in_bytes += ef_ptr->m_low_bits.size() + ef_ptr->m_high_bits.size();
-        for (const auto& codes_this_voronoi_cell : codes_all) {
-            codes_size_in_bytes += codes_this_voronoi_cell.size() * sizeof(uint8_t);
-        }
+        codes_size_in_bytes += total_codes_size_in_bytes;
     }
     compressed_ids_size_in_bytes /= 8;
 
